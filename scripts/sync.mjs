@@ -30,7 +30,7 @@ const fetchExport = async () => {
   if (!res.ok) throw new Error(`export answered ${res.status}`);
   const body = await res.json();
   const data = body?.result?.data?.json;
-  if (!data || !Array.isArray(data.skills) || !Array.isArray(data.pending))
+  if (!data || !Array.isArray(data.skills))
     throw new Error('export is not in the expected shape');
   return data;
 };
@@ -88,11 +88,18 @@ const skillFile = (name, skill) =>
     ''
   ].join('\n');
 
+// A title and an author are text someone typed; in the list below they must
+// stay text, not become a link or markup of their own.
+const mdText = (text) => text.replace(/[\\`*_[\]()<>|]/g, '\\$&');
+
+// The repo's front page. Written here rather than kept as a file, because the
+// workflow commits whatever this run produced: a README edited by hand in the
+// repo would be overwritten at the next quarter hour, and it says so.
 const readme = (entries) =>
   [
     '# Factiii skills',
     '',
-    'Skills written and reviewed on [factiii.com/s/skills](https://factiii.com/s/skills). A moderator reads every one before it is listed. This repo is a copy, refreshed every 15 minutes; to add or change a skill, submit it there.',
+    'Every skill here was written and reviewed on [factiii.com/s/skills](https://factiii.com/s/skills). This repo is a read-only copy of that page, in the `SKILL.md` format agents install from.',
     '',
     '## Install',
     '',
@@ -107,11 +114,24 @@ const readme = (entries) =>
     `/plugin marketplace add ${REPO}`,
     '```',
     '',
+    '## Where these come from',
+    '',
+    '- **The source is [factiii.com/s/skills](https://factiii.com/s/skills).** A skill is a post there: its title is the one-line description, its body is the instructions.',
+    '- **A moderator reads every skill before it is listed.** Only approved skills are copied here. One that is rejected, deleted, or edited and waiting for review again is removed from this repo until it is approved.',
+    '- **This repo loads them, nobody pushes them.** A scheduled GitHub Action (`.github/workflows/sync.yml`) asks factiii.com for the approved skills every 15 minutes and commits whatever changed (`scripts/sync.mjs`). An approval shows up here within about 20 minutes.',
+    '- **Each skill keeps its folder.** `skills/<name>/SKILL.md` is named once and found again by the `uuid` in its frontmatter, so an install command keeps working after the author renames the skill.',
+    '',
+    '## Add or change a skill',
+    '',
+    'Submit it from the Skills tab in [Oakbox](https://oakbox.me) (inside Ask, on the web or the phone). It is posted to [factiii.com/s/skills](https://factiii.com/s/skills) and listed once a moderator approves it. Authors edit their own skills in the same place, and an edit goes back through review.',
+    '',
+    '**Do not open a pull request against `skills/` or this README.** Both are rewritten from factiii.com on every sync, so a change made here is lost at the next one. Pull requests for the sync itself (`scripts/`, `.github/`) are welcome.',
+    '',
     `## Skills (${entries.length})`,
     '',
     ...entries.map(
       ({ name, skill }) =>
-        `- [${name}](skills/${name}/SKILL.md): ${skill.title} (by @${skill.author})`
+        `- [${name}](skills/${name}/SKILL.md): ${mdText(skill.title)} (by @${mdText(skill.author)})`
     ),
     ''
   ].join('\n');
@@ -119,10 +139,11 @@ const readme = (entries) =>
 const main = async () => {
   const data = await fetchExport();
   const existing = await readExisting();
+  // Approved is the only state the export names. A skill that is rejected,
+  // deleted or back in review after an edit is simply absent, and goes.
   const approved = new Set(data.skills.map((s) => s.uuid));
-  const kept = new Set([...approved, ...data.pending]);
 
-  const removals = [...existing].filter(([uuid]) => !kept.has(uuid));
+  const removals = [...existing].filter(([uuid]) => !approved.has(uuid));
   if (removals.length > 0 && !data.complete)
     throw new Error('export was cut short, so nothing can safely be removed');
   if (
@@ -146,9 +167,7 @@ const main = async () => {
   entries.sort((a, b) => a.name.localeCompare(b.name));
   await writeFile(join(ROOT, 'README.md'), readme(entries));
 
-  console.log(
-    `${entries.length} skills written, ${removals.length} removed, ${data.pending.length} in review`
-  );
+  console.log(`${entries.length} skills written, ${removals.length} removed`);
 };
 
 await main();
